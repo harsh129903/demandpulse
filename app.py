@@ -1,4 +1,5 @@
 ﻿import time
+import numpy as np
 import pandas as pd
 import plotly.express as px
 import plotly.graph_objects as go
@@ -24,7 +25,7 @@ st.markdown(
     """
     <style>
     .stApp {
-        background: linear-gradient(180deg, #0B1220 0%, #111C30 100%);
+        background: linear-gradient(180deg, #0B1220 0%, #111D32 100%);
         color: #E2E8F0;
     }
     .dp-banner {
@@ -127,7 +128,8 @@ with st.sidebar:
         ["All"] + sorted(clean_df["category"].unique().tolist()),
     )
     horizon_days = st.slider("Forecast Horizon (Days)", 14, 60, 30, 1)
-    refresh_btn = st.button("Recompute BI & Forecast", type="primary", use_container_width=True)
+    demand_shock_pct = st.slider("Scenario Demand Adjustment (%)", -15, 30, 0, 5)
+    st.button("Recompute BI & Forecast", type="primary", use_container_width=True)
 
 scoped_df = clean_df.copy()
 if sel_region != "All":
@@ -145,6 +147,16 @@ forecast_res = run_demand_forecast(
     test_days=30,
 )
 kpis = compute_executive_kpis(scoped_df, forecast_res)
+
+shock_mult = 1.0 + (demand_shock_pct / 100.0)
+sim_forecast_df = forecast_res["forecast_df"].copy()
+for col in ["holt_winters_forecast", "gradient_boosting_forecast", "recommended_forecast", "lower_bound_95", "upper_bound_95"]:
+    sim_forecast_df[col] = (sim_forecast_df[col] * shock_mult).round(2)
+
+sim_revenue = float(sim_forecast_df["recommended_forecast"].sum())
+avg_price = float(scoped_df["unit_price"].mean()) if len(scoped_df) and scoped_df["unit_price"].mean() > 0 else 1000.0
+est_reorder_units = int(round(sim_revenue / avg_price))
+
 brief_out = generate_executive_brief(
     kpis,
     analytics["tables"]["monthly_mom_growth"],
@@ -153,7 +165,7 @@ brief_out = generate_executive_brief(
 excel_bytes = export_executive_workbook(
     kpis,
     analytics["tables"],
-    forecast_res["forecast_df"],
+    sim_forecast_df,
     save_path="outputs/DemandPulse_Executive_BI_Report.xlsx",
 )
 runtime_sec = round(time.perf_counter() - t0, 2)
@@ -172,10 +184,10 @@ with st.sidebar:
 st.markdown(
     f"""
     <div class="dp-banner">
-        <span class="dp-badge">● LIVE BI &amp; FORECAST ENGINE &nbsp;|&nbsp; {runtime_sec}s &nbsp;|&nbsp; CHAMPION: {kpis['champion_model'].upper()} ({kpis['champion_mape']}% MAPE)</span>
+        <span class="dp-badge">● LIVE BI &amp; FORECAST ENGINE &nbsp;|&nbsp; {runtime_sec}s &nbsp;|&nbsp; CHAMPION: {kpis['champion_model'].upper()} ({kpis['champion_mape']}% MAPE) &nbsp;|&nbsp; SCENARIO: {demand_shock_pct:+d}%</span>
         <div class="dp-title">DemandPulse — Sales Forecasting &amp; Executive BI System</div>
         <div class="dp-sub">
-            DuckDB CTEs &amp; Window Analytics • Dual-Engine Forecasting (Holt-Winters vs. Gradient Boosting) • Automated Excel &amp; AI Executive Briefing
+            DuckDB CTEs &amp; Window Analytics • Dual-Engine Forecasting (Holt-Winters vs. Gradient Boosting) • Scenario Simulator • Excel &amp; AI Executive Briefing
         </div>
     </div>
     """,
@@ -200,12 +212,12 @@ with k3:
     )
 with k4:
     st.markdown(
-        f"""<div class="kpi-tile"><div class="kpi-head">{horizon_days}-Day Forecast</div><div class="kpi-main">₹{kpis['projected_30d_revenue']:,.0f}</div><div class="kpi-foot">{kpis['champion_model']}</div></div>""",
+        f"""<div class="kpi-tile"><div class="kpi-head">{horizon_days}-Day Scenario Rev</div><div class="kpi-main">₹{sim_revenue:,.0f}</div><div class="kpi-foot">Est. {est_reorder_units:,} units reorder</div></div>""",
         unsafe_allow_html=True,
     )
 with k5:
     st.markdown(
-        f"""<div class="kpi-tile"><div class="kpi-head">Holdout MAPE</div><div class="kpi-main">{kpis['champion_mape']:.2f}%</div><div class="kpi-foot">30-day out-of-sample test</div></div>""",
+        f"""<div class="kpi-tile"><div class="kpi-head">Holdout MAPE</div><div class="kpi-main">{kpis['champion_mape']:.2f}%</div><div class="kpi-foot">{kpis['champion_model']} champion</div></div>""",
         unsafe_allow_html=True,
     )
 
@@ -214,8 +226,8 @@ st.write("")
 tab1, tab2, tab3, tab4 = st.tabs(
     [
         "📊 Executive Overview & Brief",
-        "🔮 Demand Forecasting Studio",
-        "🧮 SQL CTE & Window Analytics",
+        "🔮 Demand Forecasting & Scenario Lab",
+        "🧮 SQL CTE, Heatmap & Window Analytics",
         "🧹 Data Hygiene & Ledger",
     ]
 )
@@ -259,7 +271,14 @@ with tab1:
         st.plotly_chart(fig_mom, use_container_width=True)
 
     with c_right:
-        roll_df = analytics["tables"]["daily_rolling_trends"].tail(180)
+        roll_df = analytics["tables"]["daily_rolling_trends"].tail(180).copy()
+        mean_r = roll_df["rolling_30d_revenue"].mean()
+        std_r = roll_df["rolling_30d_revenue"].std() or 1.0
+        roll_df["surge_flag"] = np.where(
+            roll_df["rolling_30d_revenue"] > mean_r + 1.1 * std_r,
+            "High Surge",
+            "Normal",
+        )
         fig_roll = go.Figure()
         fig_roll.add_trace(
             go.Scatter(
@@ -277,8 +296,19 @@ with tab1:
                 line=dict(color="#F59E0B", width=2.5),
             )
         )
+        surges = roll_df[roll_df["surge_flag"] == "High Surge"]
+        if len(surges) > 0:
+            fig_roll.add_trace(
+                go.Scatter(
+                    x=surges["sales_date"],
+                    y=surges["rolling_30d_revenue"],
+                    mode="markers",
+                    name="Surge Window",
+                    marker=dict(color="#34D399", size=7),
+                )
+            )
         fig_roll.update_layout(
-            title="Rolling 7D vs. 30D Revenue Trend (SQL Window)",
+            title="Rolling 7D vs. 30D Revenue & Surge Markers",
             template="plotly_dark",
             paper_bgcolor="#152238",
             plot_bgcolor="#152238",
@@ -286,6 +316,26 @@ with tab1:
             margin=dict(l=10, r=10, t=42, b=10),
         )
         st.plotly_chart(fig_roll, use_container_width=True)
+
+    mom_valid = mom_df.dropna(subset=["mom_growth_pct"])
+    if len(mom_valid) > 0:
+        fig_g = px.bar(
+            mom_valid,
+            x="sales_month",
+            y="mom_growth_pct",
+            color="mom_growth_pct",
+            color_continuous_scale="Tealgrn",
+            title="Month-over-Month (MoM) Revenue Growth % (SQL LAG Window)",
+            labels={"sales_month": "Month", "mom_growth_pct": "MoM Growth (%)"},
+        )
+        fig_g.update_layout(
+            template="plotly_dark",
+            paper_bgcolor="#152238",
+            plot_bgcolor="#152238",
+            height=300,
+            margin=dict(l=10, r=10, t=42, b=10),
+        )
+        st.plotly_chart(fig_g, use_container_width=True)
 
 with tab2:
     m_hw = forecast_res["metrics"]["Holt-Winters"]
@@ -305,11 +355,10 @@ with tab2:
     mc3.metric(
         "Selected Champion Engine",
         forecast_res["champion_model"],
-        f"Horizon: {horizon_days} Days",
+        f"Scenario Adj: {demand_shock_pct:+d}%",
     )
 
     hist_tail = forecast_res["history_df"].tail(90)
-    fc_df = forecast_res["forecast_df"]
 
     fig_fc = go.Figure()
     fig_fc.add_trace(
@@ -322,8 +371,8 @@ with tab2:
     )
     fig_fc.add_trace(
         go.Scatter(
-            x=fc_df["date"],
-            y=fc_df["upper_bound_95"],
+            x=sim_forecast_df["date"],
+            y=sim_forecast_df["upper_bound_95"],
             mode="lines",
             line=dict(width=0),
             showlegend=False,
@@ -331,8 +380,8 @@ with tab2:
     )
     fig_fc.add_trace(
         go.Scatter(
-            x=fc_df["date"],
-            y=fc_df["lower_bound_95"],
+            x=sim_forecast_df["date"],
+            y=sim_forecast_df["lower_bound_95"],
             mode="lines",
             fill="tonexty",
             fillcolor="rgba(56, 189, 248, 0.16)",
@@ -342,30 +391,30 @@ with tab2:
     )
     fig_fc.add_trace(
         go.Scatter(
-            x=fc_df["date"],
-            y=fc_df["recommended_forecast"],
-            name=f"Champion Forecast ({forecast_res['champion_model']})",
+            x=sim_forecast_df["date"],
+            y=sim_forecast_df["recommended_forecast"],
+            name=f"Scenario Forecast ({forecast_res['champion_model']}, {demand_shock_pct:+d}%)",
             line=dict(color="#34D399", width=3),
         )
     )
     fig_fc.add_trace(
         go.Scatter(
-            x=fc_df["date"],
-            y=fc_df["holt_winters_forecast"],
+            x=sim_forecast_df["date"],
+            y=sim_forecast_df["holt_winters_forecast"],
             name="Holt-Winters",
             line=dict(color="#38BDF8", width=1.5, dash="dot"),
         )
     )
     fig_fc.add_trace(
         go.Scatter(
-            x=fc_df["date"],
-            y=fc_df["gradient_boosting_forecast"],
+            x=sim_forecast_df["date"],
+            y=sim_forecast_df["gradient_boosting_forecast"],
             name="Gradient Boosting",
             line=dict(color="#F59E0B", width=1.5, dash="dash"),
         )
     )
     fig_fc.update_layout(
-        title=f"{horizon_days}-Day Revenue Forecast with 95% Confidence Band",
+        title=f"{horizon_days}-Day Revenue Forecast ({demand_shock_pct:+d}% Scenario) with 95% Band",
         template="plotly_dark",
         paper_bgcolor="#152238",
         plot_bgcolor="#152238",
@@ -392,12 +441,12 @@ with tab2:
         st.plotly_chart(fig_bt, use_container_width=True)
 
     with b_right:
-        st.markdown("##### Forecast Schedule")
-        st.dataframe(fc_df, use_container_width=True, hide_index=True, height=280)
+        st.markdown("##### Scenario Forecast Schedule")
+        st.dataframe(sim_forecast_df, use_container_width=True, hide_index=True, height=280)
         st.download_button(
-            "⬇️ Download Forecast CSV",
-            data=fc_df.to_csv(index=False).encode("utf-8"),
-            file_name="demandpulse_forecast.csv",
+            "⬇️ Download Scenario Forecast CSV",
+            data=sim_forecast_df.to_csv(index=False).encode("utf-8"),
+            file_name="demandpulse_scenario_forecast.csv",
             mime="text/csv",
         )
 
@@ -407,23 +456,22 @@ with tab3:
 
     s_l, s_r = st.columns([1.2, 1])
     with s_l:
-        fig_rank = px.bar(
-            rank_df,
-            x="region",
-            y="total_revenue",
-            color="category",
-            barmode="group",
-            title="Revenue Contribution by Region & Category (DENSE_RANK)",
-            labels={"total_revenue": "Total Revenue (₹)", "region": "Region"},
+        piv_rev = rank_df.pivot(index="region", columns="category", values="total_revenue").fillna(0)
+        fig_hm = px.imshow(
+            piv_rev,
+            text_auto=".2s",
+            color_continuous_scale="Blues",
+            title="Revenue Matrix Heatmap: Region vs. Category (₹)",
+            labels={"color": "Revenue (₹)"},
         )
-        fig_rank.update_layout(
+        fig_hm.update_layout(
             template="plotly_dark",
             paper_bgcolor="#152238",
             plot_bgcolor="#152238",
             height=350,
             margin=dict(l=10, r=10, t=42, b=10),
         )
-        st.plotly_chart(fig_rank, use_container_width=True)
+        st.plotly_chart(fig_hm, use_container_width=True)
 
     with s_r:
         fig_promo = px.bar(
@@ -432,7 +480,7 @@ with tab3:
             y="avg_order_revenue",
             color="campaign_type",
             barmode="group",
-            title="Promotional vs. Regular Average Order Revenue by Channel",
+            title="Promotional vs. Regular Average Order Revenue",
             labels={"avg_order_revenue": "Avg Order Revenue (₹)", "channel": "Channel"},
             color_discrete_map={"Promotional": "#34D399", "Regular": "#64748B"},
         )
@@ -445,7 +493,7 @@ with tab3:
         )
         st.plotly_chart(fig_promo, use_container_width=True)
 
-    st.markdown("##### Regional & Category Ranking Table (`DENSE_RANK` + Share %)")
+    st.markdown("##### Regional & Category Ranking Table (`DENSE_RANK` + Global Share %)")
     st.dataframe(rank_df, use_container_width=True, hide_index=True)
 
     with st.expander("Inspect DuckDB SQL Queries (CTEs & Window Functions)"):
