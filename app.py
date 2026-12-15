@@ -6,6 +6,7 @@ import plotly.graph_objects as go
 import streamlit as st
 
 from src.bi_reporter import (
+    build_powerbi_star_schema_zip,
     compute_executive_kpis,
     export_executive_workbook,
     generate_executive_brief,
@@ -16,7 +17,7 @@ from src.sales_copilot import answer_sales_question, validate_read_only_sql
 from src.sql_analytics import load_and_clean_sales, run_executive_sql_analytics
 
 st.set_page_config(
-    page_title="DemandPulse | Enterprise Sales Forecasting & BI",
+    page_title="DemandPulse | Commercial Forecasting & BI Studio",
     page_icon="📈",
     layout="wide",
     initial_sidebar_state="expanded",
@@ -25,79 +26,277 @@ st.set_page_config(
 st.markdown(
     """
     <style>
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600;700&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap');
+
+    html, body, [class*="css"] {
+        font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+    }
+
+    #MainMenu, footer {visibility: hidden;}
+    header[data-testid="stHeader"] {
+        background: rgba(4, 7, 17, 0.65);
+        backdrop-filter: blur(14px);
+    }
+
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: #050814; }
+    ::-webkit-scrollbar-thumb { background: rgba(56, 189, 248, 0.28); border-radius: 99px; }
+
     .stApp {
-        background: linear-gradient(180deg, #0B1220 0%, #111D32 100%);
+        background:
+            radial-gradient(1000px 460px at 8% -8%, rgba(14, 165, 233, 0.18), transparent 60%),
+            radial-gradient(850px 420px at 94% -4%, rgba(16, 185, 129, 0.13), transparent 55%),
+            radial-gradient(600px 300px at 50% 100%, rgba(99, 102, 241, 0.08), transparent 60%),
+            #040814;
         color: #E2E8F0;
     }
-    .dp-banner {
-        background: linear-gradient(125deg, #13233C 0%, #1A365D 55%, #0F3D4C 100%);
-        border: 1px solid #2B4C7E;
-        border-radius: 16px;
-        padding: 20px 24px;
-        margin-bottom: 16px;
-        box-shadow: 0 12px 28px rgba(0, 0, 0, 0.28);
+
+    section[data-testid="stSidebar"] {
+        background: linear-gradient(180deg, #060B19 0%, #091126 100%);
+        border-right: 1px solid rgba(148, 163, 184, 0.10);
     }
-    .dp-badge {
+
+    div.stButton > button[kind="primary"] {
+        background: linear-gradient(135deg, #0284C7 0%, #0EA5E9 50%, #10B981 100%);
+        color: #FFFFFF;
+        border: none;
+        border-radius: 10px;
+        font-weight: 600;
+        box-shadow: 0 8px 20px -6px rgba(14, 165, 233, 0.55);
+        transition: all 0.2s ease;
+    }
+    div.stButton > button[kind="primary"]:hover {
+        transform: translateY(-1px);
+        box-shadow: 0 12px 24px -6px rgba(16, 185, 129, 0.65);
+    }
+
+    div.stDownloadButton > button {
+        background: rgba(15, 23, 42, 0.85);
+        color: #E2E8F0;
+        border: 1px solid rgba(56, 189, 248, 0.30);
+        border-radius: 10px;
+        font-weight: 500;
+        transition: all 0.2s ease;
+    }
+    div.stDownloadButton > button:hover {
+        border-color: #38BDF8;
+        background: rgba(14, 165, 233, 0.14);
+        color: #FFFFFF;
+    }
+
+    .dp-hero {
+        position: relative;
+        background: linear-gradient(135deg, rgba(13, 21, 40, 0.90) 0%, rgba(15, 31, 61, 0.86) 55%, rgba(10, 38, 54, 0.90) 100%);
+        backdrop-filter: blur(20px);
+        border: 1px solid rgba(56, 189, 248, 0.26);
+        border-radius: 20px;
+        padding: 24px 28px;
+        margin-bottom: 20px;
+        box-shadow:
+            0 24px 48px -16px rgba(0, 0, 0, 0.82),
+            inset 0 1px 0 rgba(255, 255, 255, 0.12);
+    }
+
+    .dp-top-bar {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        margin-bottom: 12px;
+    }
+
+    @keyframes pulseDot {
+        0% { box-shadow: 0 0 0 0 rgba(52, 211, 153, 0.7); }
+        70% { box-shadow: 0 0 0 7px rgba(52, 211, 153, 0); }
+        100% { box-shadow: 0 0 0 0 rgba(52, 211, 153, 0); }
+    }
+
+    .live-dot {
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        background: #34D399;
         display: inline-block;
-        background: rgba(56, 189, 248, 0.16);
-        color: #7DD3FC;
-        border: 1px solid rgba(125, 211, 252, 0.35);
-        padding: 3px 12px;
+        animation: pulseDot 2s infinite;
+    }
+
+    .chip-live {
+        display: inline-flex;
+        align-items: center;
+        gap: 9px;
+        background: rgba(16, 185, 129, 0.12);
+        border: 1px solid rgba(52, 211, 153, 0.36);
+        color: #6EE7B7;
+        padding: 5px 14px;
         border-radius: 999px;
-        font-size: 12px;
+        font-family: 'JetBrains Mono', monospace;
+        font-size: 11.5px;
         font-weight: 600;
     }
-    .dp-title {
-        font-size: 26px;
-        font-weight: 700;
-        color: #F8FAFC;
-        margin: 8px 0 4px 0;
+
+    .chip-scope {
+        font-family: 'JetBrains Mono', monospace;
+        font-size: 11.5px;
+        color: #BAE6FD;
+        background: rgba(2, 132, 199, 0.14);
+        border: 1px solid rgba(56, 189, 248, 0.28);
+        padding: 5px 14px;
+        border-radius: 999px;
     }
+
+    .dp-h1 {
+        font-family: 'Plus Jakarta Sans', sans-serif;
+        font-size: 30px;
+        font-weight: 800;
+        letter-spacing: -0.6px;
+        background: linear-gradient(95deg, #FFFFFF 0%, #BAE6FD 52%, #6EE7B7 100%);
+        -webkit-background-clip: text;
+        -webkit-text-fill-color: transparent;
+        margin: 0 0 6px 0;
+    }
+
     .dp-sub {
-        color: #CBD5E1;
+        color: #94A3B8;
         font-size: 13.5px;
     }
-    .kpi-tile {
-        background: #152238;
-        border: 1px solid #263B5E;
-        border-radius: 14px;
-        padding: 15px 16px;
+
+    .bento-kpi {
+        background: linear-gradient(180deg, rgba(15, 24, 46, 0.92) 0%, rgba(9, 15, 31, 0.96) 100%);
+        border: 1px solid rgba(148, 163, 184, 0.13);
+        border-radius: 18px;
+        padding: 18px 20px;
+        box-shadow: 0 14px 30px -14px rgba(0, 0, 0, 0.75), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+        transition: transform 0.22s ease, border-color 0.22s ease;
     }
-    .kpi-tile:hover {
-        border-color: #38BDF8;
+
+    .bento-kpi:hover {
+        transform: translateY(-3px);
+        border-color: rgba(56, 189, 248, 0.48);
     }
-    .kpi-head {
+
+    .bento-top {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        margin-bottom: 8px;
+    }
+
+    .bento-lbl {
         color: #94A3B8;
         font-size: 11px;
-        font-weight: 600;
-        text-transform: uppercase;
-        letter-spacing: 0.6px;
-    }
-    .kpi-main {
-        color: #F8FAFC;
-        font-size: 23px;
         font-weight: 700;
-        margin-top: 4px;
+        text-transform: uppercase;
+        letter-spacing: 0.85px;
     }
-    .kpi-foot {
-        color: #6EE7B7;
+
+    .bento-tag {
+        font-family: 'JetBrains Mono', monospace;
+        font-size: 10.5px;
+        padding: 2px 8px;
+        border-radius: 6px;
+        font-weight: 600;
+    }
+
+    .tag-cyan { background: rgba(56,189,248,0.14); color: #38BDF8; }
+    .tag-emerald { background: rgba(16,185,129,0.15); color: #34D399; }
+    .tag-amber { background: rgba(245,158,11,0.15); color: #FBBF24; }
+    .tag-violet { background: rgba(167,139,250,0.15); color: #C4B5FD; }
+    .tag-rose { background: rgba(244,63,94,0.15); color: #FB7185; }
+
+    .bento-val {
+        font-family: 'JetBrains Mono', monospace;
+        color: #F8FAFC;
+        font-size: 24px;
+        font-weight: 700;
+        letter-spacing: -0.5px;
+        margin-bottom: 8px;
+    }
+
+    .bento-bar-bg {
+        width: 100%;
+        height: 4px;
+        background: rgba(148, 163, 184, 0.14);
+        border-radius: 99px;
+        overflow: hidden;
+        margin-bottom: 8px;
+    }
+
+    .bento-bar-fill {
+        height: 100%;
+        border-radius: 99px;
+    }
+
+    .bento-foot {
+        color: #94A3B8;
         font-size: 12px;
-        margin-top: 4px;
     }
-    .brief-box {
-        background: #152238;
+
+    .brief-glass {
+        background: rgba(12, 19, 38, 0.82);
         border-left: 4px solid #38BDF8;
-        border-top: 1px solid #263B5E;
-        border-right: 1px solid #263B5E;
-        border-bottom: 1px solid #263B5E;
-        border-radius: 12px;
-        padding: 16px 20px;
-        margin-bottom: 16px;
+        border-top: 1px solid rgba(148, 163, 184, 0.14);
+        border-right: 1px solid rgba(148, 163, 184, 0.14);
+        border-bottom: 1px solid rgba(148, 163, 184, 0.14);
+        border-radius: 16px;
+        padding: 18px 22px;
+        margin-bottom: 18px;
+        box-shadow: 0 12px 26px -14px rgba(0, 0, 0, 0.7);
+    }
+
+    .glass-panel {
+        background: rgba(12, 19, 38, 0.78);
+        border: 1px solid rgba(148, 163, 184, 0.13);
+        border-radius: 18px;
+        padding: 18px 20px;
+        box-shadow: 0 14px 30px -16px rgba(0, 0, 0, 0.75);
+    }
+
+    div[data-baseweb="tab-list"] {
+        background: rgba(10, 16, 32, 0.85);
+        border: 1px solid rgba(148, 163, 184, 0.14);
+        border-radius: 14px;
+        padding: 6px;
+        gap: 6px;
+    }
+
+    button[data-baseweb="tab"] {
+        border-radius: 10px !important;
+        padding: 9px 16px !important;
+        font-weight: 600 !important;
+        font-size: 13px !important;
+        color: #94A3B8 !important;
+    }
+
+    button[data-baseweb="tab"][aria-selected="true"] {
+        background: linear-gradient(135deg, rgba(14, 165, 233, 0.22), rgba(16, 185, 129, 0.18)) !important;
+        color: #F8FAFC !important;
+        border: 1px solid rgba(56, 189, 248, 0.35) !important;
     }
     </style>
     """,
     unsafe_allow_html=True,
 )
+
+
+def style_plotly(fig: go.Figure, title: str, height: int = 345) -> go.Figure:
+    fig.update_layout(
+        title=dict(
+            text=title,
+            font=dict(family="Plus Jakarta Sans, sans-serif", size=15, color="#F1F5F9"),
+            x=0.015,
+        ),
+        template="plotly_dark",
+        paper_bgcolor="rgba(12, 19, 38, 0.78)",
+        plot_bgcolor="rgba(0, 0, 0, 0)",
+        font=dict(family="Inter, sans-serif", color="#CBD5E1", size=12),
+        height=height,
+        margin=dict(l=14, r=14, t=48, b=14),
+        xaxis=dict(gridcolor="rgba(148, 163, 184, 0.09)", zeroline=False),
+        yaxis=dict(gridcolor="rgba(148, 163, 184, 0.09)", zeroline=False),
+        legend=dict(bgcolor="rgba(0,0,0,0)", font=dict(size=11.5)),
+    )
+    return fig
 
 
 @st.cache_data(show_spinner=False)
@@ -112,7 +311,8 @@ def get_base_data():
 clean_df, quality_report = get_base_data()
 
 with st.sidebar:
-    st.markdown("### 📈 DemandPulse BI Studio")
+    st.markdown("## 📈 DemandPulse")
+    st.caption("Commercial Forecasting & BI Studio")
     gemini_key = st.text_input(
         "Gemini API Key (Optional)",
         type="password",
@@ -120,16 +320,10 @@ with st.sidebar:
         help="Enables Gemini 2.5 Flash for BI briefings & NL-to-SQL; falls back cleanly to deterministic engines.",
     )
     st.divider()
-    sel_region = st.selectbox(
-        "Region Scope",
-        ["All"] + sorted(clean_df["region"].unique().tolist()),
-    )
-    sel_category = st.selectbox(
-        "Category Scope",
-        ["All"] + sorted(clean_df["category"].unique().tolist()),
-    )
+    sel_region = st.selectbox("Region Scope", ["All"] + sorted(clean_df["region"].unique().tolist()))
+    sel_category = st.selectbox("Category Scope", ["All"] + sorted(clean_df["category"].unique().tolist()))
     horizon_days = st.slider("Forecast Horizon (Days)", 14, 60, 30, 1)
-    demand_shock_pct = st.slider("Scenario Demand Adjustment (%)", -15, 30, 0, 5)
+    demand_shock_pct = st.slider("Scenario Demand Shock (%)", -15, 30, 0, 5)
     st.button("Recompute BI & Forecast", type="primary", use_container_width=True)
 
 scoped_df = clean_df.copy()
@@ -169,6 +363,7 @@ excel_bytes = export_executive_workbook(
     sim_forecast_df,
     save_path="outputs/DemandPulse_Executive_BI_Report.xlsx",
 )
+pbi_zip_bytes = build_powerbi_star_schema_zip(scoped_df, sim_forecast_df, kpis)
 runtime_sec = round(time.perf_counter() - t0, 2)
 
 with st.sidebar:
@@ -180,45 +375,103 @@ with st.sidebar:
         mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         use_container_width=True,
     )
-    st.caption(f"Scope: {sel_region} | {sel_category} | {len(scoped_df):,} records")
+    st.download_button(
+        label="⬇️ Export Power BI Star-Schema (.zip)",
+        data=pbi_zip_bytes,
+        file_name="DemandPulse_PowerBI_StarSchema.zip",
+        mime="application/zip",
+        use_container_width=True,
+    )
+    st.markdown(
+        f"""
+        <div style="background: rgba(12,19,38,0.82); border: 1px solid rgba(148,163,184,0.15); border-radius: 12px; padding: 12px; margin-top: 10px; font-size: 11.5px; color: #94A3B8;">
+            <div style="color: #F8FAFC; font-weight: 700; margin-bottom: 4px;">BI &amp; API Artifacts</div>
+            <div>Scope: <code>{sel_region} / {sel_category}</code></div>
+            <div>Records: <code>{len(scoped_df):,}</code></div>
+            <div>REST API: <code>uvicorn api:app</code></div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
 
 st.markdown(
     f"""
-    <div class="dp-banner">
-        <span class="dp-badge">● LIVE BI &amp; FORECAST ENGINE &nbsp;|&nbsp; {runtime_sec}s &nbsp;|&nbsp; CHAMPION: {kpis['champion_model'].upper()} ({kpis['champion_mape']}% MAPE) &nbsp;|&nbsp; SCENARIO: {demand_shock_pct:+d}%</span>
-        <div class="dp-title">DemandPulse — Sales Forecasting &amp; Executive BI System</div>
+    <div class="dp-hero">
+        <div class="dp-top-bar">
+            <span class="chip-live"><span class="live-dot"></span> BI &amp; FORECAST ACTIVE • {runtime_sec}s • CHAMPION: {kpis['champion_model'].upper()} ({kpis['champion_mape']}% MAPE)</span>
+            <span class="chip-scope">SCENARIO: {demand_shock_pct:+d}% &nbsp;•&nbsp; DUCKDB / POSTGRESQL SQL ENGINE</span>
+        </div>
+        <div class="dp-h1">DemandPulse — Sales Forecasting &amp; Executive BI Studio</div>
         <div class="dp-sub">
-            DuckDB CTEs &amp; Window Analytics • Dual-Engine Forecasting (Holt-Winters vs. Gradient Boosting) • Scenario Simulator • AI SQL Copilot &amp; Excel Export
+            DuckDB &amp; PostgreSQL Window Analytics • Dual-Engine Forecasting (Holt-Winters vs. Gradient Boosting) • Scenario Simulator • AI SQL Copilot • Power BI &amp; Excel Exports
         </div>
     </div>
     """,
     unsafe_allow_html=True,
 )
 
+margin_bar = min(100, max(10, int(round(kpis["overall_margin_pct"] * 2.5))))
+acc_bar = min(100, max(15, int(round(100 - kpis["champion_mape"]))))
+
 k1, k2, k3, k4, k5 = st.columns(5)
 with k1:
     st.markdown(
-        f"""<div class="kpi-tile"><div class="kpi-head">Total Revenue</div><div class="kpi-main">₹{kpis['total_revenue']:,.0f}</div><div class="kpi-foot">{kpis['total_units']:,} total units sold</div></div>""",
+        f"""
+        <div class="bento-kpi">
+            <div class="bento-top"><span class="bento-lbl">Gross Revenue</span><span class="bento-tag tag-cyan">VERIFIED</span></div>
+            <div class="bento-val">₹{kpis['total_revenue']:,.0f}</div>
+            <div class="bento-bar-bg"><div class="bento-bar-fill" style="width:94%; background:linear-gradient(90deg,#0284C7,#38BDF8);"></div></div>
+            <div class="bento-foot">{kpis['total_units']:,} total units sold</div>
+        </div>
+        """,
         unsafe_allow_html=True,
     )
 with k2:
     st.markdown(
-        f"""<div class="kpi-tile"><div class="kpi-head">Net Profit &amp; Margin</div><div class="kpi-main">₹{kpis['total_profit']:,.0f}</div><div class="kpi-foot">{kpis['overall_margin_pct']}% net margin</div></div>""",
+        f"""
+        <div class="bento-kpi">
+            <div class="bento-top"><span class="bento-lbl">Net Profit</span><span class="bento-tag tag-emerald">{kpis['overall_margin_pct']}% MARGIN</span></div>
+            <div class="bento-val">₹{kpis['total_profit']:,.0f}</div>
+            <div class="bento-bar-bg"><div class="bento-bar-fill" style="width:{margin_bar}%; background:linear-gradient(90deg,#059669,#34D399);"></div></div>
+            <div class="bento-foot">Top: {kpis['top_region']} • {kpis['top_category']}</div>
+        </div>
+        """,
         unsafe_allow_html=True,
     )
 with k3:
     st.markdown(
-        f"""<div class="kpi-tile"><div class="kpi-head">Promo Order Lift</div><div class="kpi-main">{kpis['promo_lift_pct']:+.2f}%</div><div class="kpi-foot">Top: {kpis['top_region']} • {kpis['top_category']}</div></div>""",
+        f"""
+        <div class="bento-kpi">
+            <div class="bento-top"><span class="bento-lbl">Promo Order Lift</span><span class="bento-tag tag-amber">CAMPAIGN</span></div>
+            <div class="bento-val">{kpis['promo_lift_pct']:+.2f}%</div>
+            <div class="bento-bar-bg"><div class="bento-bar-fill" style="width:76%; background:linear-gradient(90deg,#D97706,#FBBF24);"></div></div>
+            <div class="bento-foot">Promotional vs. regular orders</div>
+        </div>
+        """,
         unsafe_allow_html=True,
     )
 with k4:
     st.markdown(
-        f"""<div class="kpi-tile"><div class="kpi-head">{horizon_days}-Day Scenario Rev</div><div class="kpi-main">₹{sim_revenue:,.0f}</div><div class="kpi-foot">Est. {est_reorder_units:,} units reorder</div></div>""",
+        f"""
+        <div class="bento-kpi">
+            <div class="bento-top"><span class="bento-lbl">{horizon_days}D Scenario Rev</span><span class="bento-tag tag-violet">{demand_shock_pct:+d}% SHOCK</span></div>
+            <div class="bento-val">₹{sim_revenue:,.0f}</div>
+            <div class="bento-bar-bg"><div class="bento-bar-fill" style="width:86%; background:linear-gradient(90deg,#7C3AED,#A78BFA);"></div></div>
+            <div class="bento-foot">Est. {est_reorder_units:,} units reorder</div>
+        </div>
+        """,
         unsafe_allow_html=True,
     )
 with k5:
     st.markdown(
-        f"""<div class="kpi-tile"><div class="kpi-head">Holdout MAPE</div><div class="kpi-main">{kpis['champion_mape']:.2f}%</div><div class="kpi-foot">{kpis['champion_model']} champion</div></div>""",
+        f"""
+        <div class="bento-kpi">
+            <div class="bento-top"><span class="bento-lbl">Holdout MAPE</span><span class="bento-tag tag-rose">30D TEST</span></div>
+            <div class="bento-val">{kpis['champion_mape']:.2f}%</div>
+            <div class="bento-bar-bg"><div class="bento-bar-fill" style="width:{acc_bar}%; background:linear-gradient(90deg,#E11D48,#FB7185);"></div></div>
+            <div class="bento-foot">{kpis['champion_model']} champion</div>
+        </div>
+        """,
         unsafe_allow_html=True,
     )
 
@@ -227,16 +480,16 @@ st.write("")
 tab1, tab2, tab3, tab4, tab5 = st.tabs(
     [
         "📊 Executive Overview & Brief",
-        "🔮 Demand Forecasting & Scenario Lab",
+        "🔮 Forecasting, Diagnostics & Assumptions",
         "🧮 SQL CTE, Heatmap & Window Analytics",
         "💬 AI Sales BI Copilot",
-        "🧹 Data Hygiene & Ledger",
+        "🧹 Data Hygiene & Power BI Schema",
     ]
 )
 
 with tab1:
     st.markdown(
-        f"""<div class="brief-box"><strong>Executive Commercial Briefing</strong> &nbsp;<code>{brief_out['mode']}</code><br><br>{brief_out['brief'].replace(chr(10), '<br>')}</div>""",
+        f"""<div class="brief-glass"><strong>Executive Commercial Briefing</strong> &nbsp;<code>{brief_out['mode']}</code><br><br>{brief_out['brief'].replace(chr(10), '<br>')}</div>""",
         unsafe_allow_html=True,
     )
 
@@ -262,15 +515,7 @@ with tab1:
                 line=dict(color="#34D399", width=2.5),
             )
         )
-        fig_mom.update_layout(
-            title="Monthly Revenue & Profit Trajectory",
-            template="plotly_dark",
-            paper_bgcolor="#152238",
-            plot_bgcolor="#152238",
-            height=360,
-            margin=dict(l=10, r=10, t=42, b=10),
-        )
-        st.plotly_chart(fig_mom, use_container_width=True)
+        st.plotly_chart(style_plotly(fig_mom, "Monthly Revenue & Net Profit Trajectory", 355), use_container_width=True)
 
     with c_right:
         roll_df = analytics["tables"]["daily_rolling_trends"].tail(180).copy()
@@ -287,7 +532,7 @@ with tab1:
                 x=roll_df["sales_date"],
                 y=roll_df["rolling_7d_revenue"],
                 name="7-Day Rolling Avg",
-                line=dict(color="#38BDF8", width=2),
+                line=dict(color="#38BDF8", width=2, shape="spline"),
             )
         )
         fig_roll.add_trace(
@@ -295,7 +540,7 @@ with tab1:
                 x=roll_df["sales_date"],
                 y=roll_df["rolling_30d_revenue"],
                 name="30-Day Rolling Avg",
-                line=dict(color="#F59E0B", width=2.5),
+                line=dict(color="#F59E0B", width=2.5, shape="spline"),
             )
         )
         surges = roll_df[roll_df["surge_flag"] == "High Surge"]
@@ -305,19 +550,11 @@ with tab1:
                     x=surges["sales_date"],
                     y=surges["rolling_30d_revenue"],
                     mode="markers",
-                    name="Surge Window",
+                    name="Demand Surge",
                     marker=dict(color="#34D399", size=7),
                 )
             )
-        fig_roll.update_layout(
-            title="Rolling 7D vs. 30D Revenue & Surge Markers",
-            template="plotly_dark",
-            paper_bgcolor="#152238",
-            plot_bgcolor="#152238",
-            height=360,
-            margin=dict(l=10, r=10, t=42, b=10),
-        )
-        st.plotly_chart(fig_roll, use_container_width=True)
+        st.plotly_chart(style_plotly(fig_roll, "Rolling 7D vs. 30D Revenue & Surge Detection", 355), use_container_width=True)
 
     mom_valid = mom_df.dropna(subset=["mom_growth_pct"])
     if len(mom_valid) > 0:
@@ -326,131 +563,58 @@ with tab1:
             x="sales_month",
             y="mom_growth_pct",
             color="mom_growth_pct",
-            color_continuous_scale="Tealgrn",
-            title="Month-over-Month (MoM) Revenue Growth % (SQL LAG Window)",
+            color_continuous_scale=["#FB7185", "#38BDF8", "#34D399"],
             labels={"sales_month": "Month", "mom_growth_pct": "MoM Growth (%)"},
         )
-        fig_g.update_layout(
-            template="plotly_dark",
-            paper_bgcolor="#152238",
-            plot_bgcolor="#152238",
-            height=300,
-            margin=dict(l=10, r=10, t=42, b=10),
-        )
-        st.plotly_chart(fig_g, use_container_width=True)
+        st.plotly_chart(style_plotly(fig_g, "Month-over-Month (MoM) Revenue Growth % (SQL LAG Window)", 295), use_container_width=True)
 
 with tab2:
     m_hw = forecast_res["metrics"]["Holt-Winters"]
     m_gb = forecast_res["metrics"]["Gradient Boosting"]
 
     mc1, mc2, mc3 = st.columns(3)
-    mc1.metric(
-        "Holt-Winters (Statsmodels)",
-        f"{m_hw['MAPE']:.2f}% MAPE",
-        f"MAE ₹{m_hw['MAE']:,.0f} | RMSE ₹{m_hw['RMSE']:,.0f}",
-    )
-    mc2.metric(
-        "Gradient Boosting (Scikit-learn)",
-        f"{m_gb['MAPE']:.2f}% MAPE",
-        f"MAE ₹{m_gb['MAE']:,.0f} | RMSE ₹{m_gb['RMSE']:,.0f}",
-    )
-    mc3.metric(
-        "Selected Champion Engine",
-        forecast_res["champion_model"],
-        f"Scenario Adj: {demand_shock_pct:+d}%",
-    )
+    mc1.metric("Holt-Winters (Statsmodels)", f"{m_hw['MAPE']:.2f}% MAPE", f"MAE ₹{m_hw['MAE']:,.0f} | RMSE ₹{m_hw['RMSE']:,.0f}")
+    mc2.metric("Gradient Boosting (Scikit-learn)", f"{m_gb['MAPE']:.2f}% MAPE", f"MAE ₹{m_gb['MAE']:,.0f} | RMSE ₹{m_gb['RMSE']:,.0f}")
+    mc3.metric("Selected Champion Engine", forecast_res["champion_model"], f"Scenario Adj: {demand_shock_pct:+d}%")
 
     hist_tail = forecast_res["history_df"].tail(90)
-
     fig_fc = go.Figure()
-    fig_fc.add_trace(
-        go.Scatter(
-            x=hist_tail["date"],
-            y=hist_tail["actual_revenue"],
-            name="Actual Historical Revenue",
-            line=dict(color="#94A3B8", width=2),
-        )
-    )
-    fig_fc.add_trace(
-        go.Scatter(
-            x=sim_forecast_df["date"],
-            y=sim_forecast_df["upper_bound_95"],
-            mode="lines",
-            line=dict(width=0),
-            showlegend=False,
-        )
-    )
-    fig_fc.add_trace(
-        go.Scatter(
-            x=sim_forecast_df["date"],
-            y=sim_forecast_df["lower_bound_95"],
-            mode="lines",
-            fill="tonexty",
-            fillcolor="rgba(56, 189, 248, 0.16)",
-            line=dict(width=0),
-            name="95% Confidence Interval",
-        )
-    )
-    fig_fc.add_trace(
-        go.Scatter(
-            x=sim_forecast_df["date"],
-            y=sim_forecast_df["recommended_forecast"],
-            name=f"Scenario Forecast ({forecast_res['champion_model']}, {demand_shock_pct:+d}%)",
-            line=dict(color="#34D399", width=3),
-        )
-    )
-    fig_fc.add_trace(
-        go.Scatter(
-            x=sim_forecast_df["date"],
-            y=sim_forecast_df["holt_winters_forecast"],
-            name="Holt-Winters",
-            line=dict(color="#38BDF8", width=1.5, dash="dot"),
-        )
-    )
-    fig_fc.add_trace(
-        go.Scatter(
-            x=sim_forecast_df["date"],
-            y=sim_forecast_df["gradient_boosting_forecast"],
-            name="Gradient Boosting",
-            line=dict(color="#F59E0B", width=1.5, dash="dash"),
-        )
-    )
-    fig_fc.update_layout(
-        title=f"{horizon_days}-Day Revenue Forecast ({demand_shock_pct:+d}% Scenario) with 95% Band",
-        template="plotly_dark",
-        paper_bgcolor="#152238",
-        plot_bgcolor="#152238",
-        height=390,
-        margin=dict(l=10, r=10, t=42, b=10),
-    )
-    st.plotly_chart(fig_fc, use_container_width=True)
+    fig_fc.add_trace(go.Scatter(x=hist_tail["date"], y=hist_tail["actual_revenue"], name="Actual Historical Revenue", line=dict(color="#94A3B8", width=2)))
+    fig_fc.add_trace(go.Scatter(x=sim_forecast_df["date"], y=sim_forecast_df["upper_bound_95"], mode="lines", line=dict(width=0), showlegend=False))
+    fig_fc.add_trace(go.Scatter(x=sim_forecast_df["date"], y=sim_forecast_df["lower_bound_95"], mode="lines", fill="tonexty", fillcolor="rgba(56, 189, 248, 0.16)", line=dict(width=0), name="95% Confidence Interval"))
+    fig_fc.add_trace(go.Scatter(x=sim_forecast_df["date"], y=sim_forecast_df["recommended_forecast"], name=f"Scenario Forecast ({forecast_res['champion_model']}, {demand_shock_pct:+d}%)", line=dict(color="#34D399", width=3)))
+    fig_fc.add_trace(go.Scatter(x=sim_forecast_df["date"], y=sim_forecast_df["holt_winters_forecast"], name="Holt-Winters", line=dict(color="#38BDF8", width=1.5, dash="dot")))
+    fig_fc.add_trace(go.Scatter(x=sim_forecast_df["date"], y=sim_forecast_df["gradient_boosting_forecast"], name="Gradient Boosting", line=dict(color="#F59E0B", width=1.5, dash="dash")))
+    st.plotly_chart(style_plotly(fig_fc, f"{horizon_days}-Day Revenue Forecast ({demand_shock_pct:+d}% Scenario) with 95% Interval", 385), use_container_width=True)
 
     b_left, b_right = st.columns([1.15, 1])
     with b_left:
-        bt_df = forecast_res["backtest_df"]
+        bt_df = forecast_res["backtest_df"].copy()
         fig_bt = go.Figure()
         fig_bt.add_trace(go.Scatter(x=bt_df["date"], y=bt_df["actual_revenue"], name="Actual", line=dict(color="#F8FAFC", width=2.2)))
         fig_bt.add_trace(go.Scatter(x=bt_df["date"], y=bt_df["holt_winters_pred"], name="Holt-Winters", line=dict(color="#38BDF8", dash="dot")))
         fig_bt.add_trace(go.Scatter(x=bt_df["date"], y=bt_df["gradient_boosting_pred"], name="Gradient Boosting", line=dict(color="#34D399", dash="dash")))
-        fig_bt.update_layout(
-            title="30-Day Holdout Backtest Accuracy",
-            template="plotly_dark",
-            paper_bgcolor="#152238",
-            plot_bgcolor="#152238",
-            height=330,
-            margin=dict(l=10, r=10, t=42, b=10),
-        )
-        st.plotly_chart(fig_bt, use_container_width=True)
+        st.plotly_chart(style_plotly(fig_bt, "30-Day Holdout Backtest Comparison", 325), use_container_width=True)
 
     with b_right:
-        st.markdown("##### Scenario Forecast Schedule")
-        st.dataframe(sim_forecast_df, use_container_width=True, hide_index=True, height=280)
+        st.markdown('<div class="glass-panel">', unsafe_allow_html=True)
+        st.markdown("##### Explicit Modeling Assumptions & Limitations")
+        assumptions_df = pd.DataFrame(
+            [
+                {"Dimension": "Seasonality Cycle", "Specification": "7-day weekly seasonality (`seasonal_periods=7`) with additive trend component in Holt-Winters."},
+                {"Dimension": "Autoregressive Features", "Specification": "Gradient Boosting uses `lag_1`, `lag_7`, `lag_14`, `rolling_7d`, `rolling_14d`, weekend, and festive flags."},
+                {"Dimension": "Holdout Protocol", "Specification": "Strict temporal split (final 30 days held out; zero random shuffling) evaluated via MAE, RMSE, and MAPE."},
+                {"Dimension": "Key Limitation", "Specification": "Unannounced competitor price wars, supply chain stockouts, or macro shocks require manual Scenario Shock slider overrides."},
+            ]
+        )
+        st.dataframe(assumptions_df, use_container_width=True, hide_index=True)
         st.download_button(
             "⬇️ Download Scenario Forecast CSV",
             data=sim_forecast_df.to_csv(index=False).encode("utf-8"),
             file_name="demandpulse_scenario_forecast.csv",
             mime="text/csv",
         )
+        st.markdown("</div>", unsafe_allow_html=True)
 
 with tab3:
     rank_df = analytics["tables"]["region_category_ranking"]
@@ -462,18 +626,10 @@ with tab3:
         fig_hm = px.imshow(
             piv_rev,
             text_auto=".2s",
-            color_continuous_scale="Blues",
-            title="Revenue Matrix Heatmap: Region vs. Category (₹)",
+            color_continuous_scale=["#0B1224", "#0284C7", "#38BDF8"],
             labels={"color": "Revenue (₹)"},
         )
-        fig_hm.update_layout(
-            template="plotly_dark",
-            paper_bgcolor="#152238",
-            plot_bgcolor="#152238",
-            height=350,
-            margin=dict(l=10, r=10, t=42, b=10),
-        )
-        st.plotly_chart(fig_hm, use_container_width=True)
+        st.plotly_chart(style_plotly(fig_hm, "Revenue Matrix Heatmap: Region vs. Category (₹)", 345), use_container_width=True)
 
     with s_r:
         fig_promo = px.bar(
@@ -482,28 +638,20 @@ with tab3:
             y="avg_order_revenue",
             color="campaign_type",
             barmode="group",
-            title="Promotional vs. Regular Average Order Revenue",
             labels={"avg_order_revenue": "Avg Order Revenue (₹)", "channel": "Channel"},
             color_discrete_map={"Promotional": "#34D399", "Regular": "#64748B"},
         )
-        fig_promo.update_layout(
-            template="plotly_dark",
-            paper_bgcolor="#152238",
-            plot_bgcolor="#152238",
-            height=350,
-            margin=dict(l=10, r=10, t=42, b=10),
-        )
-        st.plotly_chart(fig_promo, use_container_width=True)
+        st.plotly_chart(style_plotly(fig_promo, "Promotional vs. Regular Average Order Revenue", 345), use_container_width=True)
 
     st.markdown("##### Regional & Category Ranking Table (`DENSE_RANK` + Global Share %)")
     st.dataframe(rank_df, use_container_width=True, hide_index=True)
 
-    with st.expander("Inspect DuckDB SQL Queries (CTEs & Window Functions)"):
-        q_choice = st.selectbox("Select SQL Query", list(analytics["queries"].keys()))
+    with st.expander("Inspect ANSI / DuckDB / PostgreSQL Analytical Queries (CTEs & Window Functions)"):
+        q_choice = st.selectbox("Select Analytical Query", list(analytics["queries"].keys()))
         st.code(analytics["queries"][q_choice], language="sql")
 
 with tab4:
-    st.markdown("##### Natural-Language DuckDB Sales BI Copilot")
+    st.markdown("##### Natural-Language Read-Only SQL Sales BI Copilot (DuckDB / PostgreSQL)")
     b1, b2, b3 = st.columns(3)
     if b1.button("Top Margin Segments", use_container_width=True):
         st.session_state["dp_q"] = "Which region and category combinations have the highest profit and net margin?"
@@ -516,20 +664,71 @@ with tab4:
         "Ask a commercial question over the sales ledger",
         value=st.session_state.get("dp_q", "Which region and category combinations have the highest profit and net margin?"),
     )
-    if st.button("Run BI Copilot", type="primary"):
+    if st.button("Execute BI Copilot", type="primary"):
         t_q = time.perf_counter()
         ans = answer_sales_question(sales_q, scoped_df, api_key=gemini_key)
         ms = round((time.perf_counter() - t_q) * 1000, 1)
         st.success(f"**Engine:** `{ans['mode']}` | **Latency:** `{ms} ms` — {ans['explanation']}")
         st.code(ans["sql"], language="sql")
-        st.dataframe(ans["result_df"], use_container_width=True, hide_index=True)
+
+        res_df = ans["result_df"]
+        st.dataframe(res_df, use_container_width=True, hide_index=True)
+
+        num_cols = res_df.select_dtypes(include="number").columns.tolist()
+        cat_cols = [c for c in res_df.columns if c not in num_cols]
+        if len(cat_cols) >= 1 and len(num_cols) >= 1 and 2 <= len(res_df) <= 20:
+            auto_fig = px.bar(
+                res_df,
+                x=cat_cols[0],
+                y=num_cols[0],
+                color=num_cols[0],
+                color_continuous_scale=["#0284C7", "#34D399"],
+            )
+            st.plotly_chart(style_plotly(auto_fig, f"Copilot Auto-Chart: {num_cols[0]} by {cat_cols[0]}", 290), use_container_width=True)
+
+    st.divider()
+    st.markdown("##### Read-Only SQL Security Guardrail Sandbox")
+    g1, g2 = st.columns(2)
+    if g1.button("Test Safe SELECT", use_container_width=True):
+        st.session_state["dp_guard"] = "SELECT region, ROUND(SUM(revenue), 2) AS total_rev FROM sales GROUP BY region"
+    if g2.button("Test Blocked DROP / DELETE", use_container_width=True):
+        st.session_state["dp_guard"] = "DROP TABLE sales"
+
+    guard_sql = st.text_area(
+        "SQL Query to Validate",
+        value=st.session_state.get("dp_guard", "SELECT region, ROUND(SUM(revenue), 2) AS total_rev FROM sales GROUP BY region"),
+        height=80,
+    )
+    if st.button("Validate Query Safety"):
+        ok, msg = validate_read_only_sql(guard_sql)
+        if ok:
+            st.success(f"Safe Read-Only Query: `{msg}`")
+        else:
+            st.error(f"Blocked Unsafe Query: {msg}")
 
 with tab5:
-    st.markdown("##### Automated Data Profiling & Hygiene Summary")
-    q_items = pd.DataFrame(
-        [{"Audit Metric": k.replace("_", " ").title(), "Value": str(v)} for k, v in quality_report.items()]
-    )
-    st.dataframe(q_items, use_container_width=True, hide_index=True)
+    c_q1, c_q2 = st.columns([1.1, 1])
+    with c_q1:
+        st.markdown('<div class="glass-panel">', unsafe_allow_html=True)
+        st.markdown("##### Automated Data Profiling & Hygiene Summary")
+        q_items = pd.DataFrame(
+            [{"Audit Metric": k.replace("_", " ").title(), "Value": str(v)} for k, v in quality_report.items()]
+        )
+        st.dataframe(q_items, use_container_width=True, hide_index=True)
+        st.markdown("</div>", unsafe_allow_html=True)
+
+    with c_q2:
+        st.markdown('<div class="glass-panel">', unsafe_allow_html=True)
+        st.markdown("##### Power BI Star-Schema & DAX Semantic Model")
+        st.write("Export normalized dimensional tables (`fact_sales.csv`, `dim_region.csv`, `dim_segment.csv`, `dim_calendar.csv`, `forecast_schedule.csv`) plus ready-to-use `DAX_Measures.txt` for Power BI Desktop.")
+        st.download_button(
+            "⬇️ Download Power BI Star-Schema Bundle (.zip)",
+            data=pbi_zip_bytes,
+            file_name="DemandPulse_PowerBI_StarSchema.zip",
+            mime="application/zip",
+            use_container_width=True,
+        )
+        st.markdown("</div>", unsafe_allow_html=True)
 
     st.markdown("##### Cleaned Sales Ledger Preview (Latest 100 Rows)")
     st.dataframe(scoped_df.tail(100), use_container_width=True, hide_index=True)

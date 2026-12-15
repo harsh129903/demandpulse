@@ -1,9 +1,13 @@
 ﻿pandas
 numpy
-duckdb
-statsmodels
 scikit-learn
+statsmodels
+duckdb
 plotly
-streamlit
 openpyxl
+streamlit
+joblib
 google-genai
+fastapi
+uvicorn
+pydantic
