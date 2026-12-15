@@ -12,6 +12,7 @@ from src.bi_reporter import (
 )
 from src.forecaster import run_demand_forecast
 from src.generate_data import generate_sales_dataset
+from src.sales_copilot import answer_sales_question, validate_read_only_sql
 from src.sql_analytics import load_and_clean_sales, run_executive_sql_analytics
 
 st.set_page_config(
@@ -116,7 +117,7 @@ with st.sidebar:
         "Gemini API Key (Optional)",
         type="password",
         placeholder="Paste key or leave blank",
-        help="Generates executive commentary via Gemini 2.5 Flash; falls back cleanly to deterministic BI summary.",
+        help="Enables Gemini 2.5 Flash for BI briefings & NL-to-SQL; falls back cleanly to deterministic engines.",
     )
     st.divider()
     sel_region = st.selectbox(
@@ -187,7 +188,7 @@ st.markdown(
         <span class="dp-badge">● LIVE BI &amp; FORECAST ENGINE &nbsp;|&nbsp; {runtime_sec}s &nbsp;|&nbsp; CHAMPION: {kpis['champion_model'].upper()} ({kpis['champion_mape']}% MAPE) &nbsp;|&nbsp; SCENARIO: {demand_shock_pct:+d}%</span>
         <div class="dp-title">DemandPulse — Sales Forecasting &amp; Executive BI System</div>
         <div class="dp-sub">
-            DuckDB CTEs &amp; Window Analytics • Dual-Engine Forecasting (Holt-Winters vs. Gradient Boosting) • Scenario Simulator • Excel &amp; AI Executive Briefing
+            DuckDB CTEs &amp; Window Analytics • Dual-Engine Forecasting (Holt-Winters vs. Gradient Boosting) • Scenario Simulator • AI SQL Copilot &amp; Excel Export
         </div>
     </div>
     """,
@@ -223,11 +224,12 @@ with k5:
 
 st.write("")
 
-tab1, tab2, tab3, tab4 = st.tabs(
+tab1, tab2, tab3, tab4, tab5 = st.tabs(
     [
         "📊 Executive Overview & Brief",
         "🔮 Demand Forecasting & Scenario Lab",
         "🧮 SQL CTE, Heatmap & Window Analytics",
+        "💬 AI Sales BI Copilot",
         "🧹 Data Hygiene & Ledger",
     ]
 )
@@ -501,6 +503,28 @@ with tab3:
         st.code(analytics["queries"][q_choice], language="sql")
 
 with tab4:
+    st.markdown("##### Natural-Language DuckDB Sales BI Copilot")
+    b1, b2, b3 = st.columns(3)
+    if b1.button("Top Margin Segments", use_container_width=True):
+        st.session_state["dp_q"] = "Which region and category combinations have the highest profit and net margin?"
+    if b2.button("Promo Campaign Lift", use_container_width=True):
+        st.session_state["dp_q"] = "Compare promotional vs regular campaign revenue and discount depth by category."
+    if b3.button("Channel Revenue Split", use_container_width=True):
+        st.session_state["dp_q"] = "Rank sales channels by total revenue, units sold, and profit margin."
+
+    sales_q = st.text_input(
+        "Ask a commercial question over the sales ledger",
+        value=st.session_state.get("dp_q", "Which region and category combinations have the highest profit and net margin?"),
+    )
+    if st.button("Run BI Copilot", type="primary"):
+        t_q = time.perf_counter()
+        ans = answer_sales_question(sales_q, scoped_df, api_key=gemini_key)
+        ms = round((time.perf_counter() - t_q) * 1000, 1)
+        st.success(f"**Engine:** `{ans['mode']}` | **Latency:** `{ms} ms` — {ans['explanation']}")
+        st.code(ans["sql"], language="sql")
+        st.dataframe(ans["result_df"], use_container_width=True, hide_index=True)
+
+with tab5:
     st.markdown("##### Automated Data Profiling & Hygiene Summary")
     q_items = pd.DataFrame(
         [{"Audit Metric": k.replace("_", " ").title(), "Value": str(v)} for k, v in quality_report.items()]
