@@ -299,6 +299,14 @@ def style_plotly(fig: go.Figure, title: str, height: int = 345) -> go.Figure:
     return fig
 
 
+def adapt_sql_dialect(sql_text: str, dialect: str) -> str:
+    if dialect == "PostgreSQL":
+        pg_sql = sql_text.replace("STRFTIME('%Y-%m', date)", "TO_CHAR(date::DATE, 'YYYY-MM')")
+        pg_sql = pg_sql.replace("CAST(date AS DATE)", "date::DATE")
+        return f"-- PostgreSQL 16 Compatible Dialect\n{pg_sql}"
+    return f"-- DuckDB In-Memory Analytical Dialect\n{sql_text}"
+
+
 @st.cache_data(show_spinner=False)
 def get_base_data():
     try:
@@ -308,7 +316,7 @@ def get_base_data():
         return load_and_clean_sales("data/sales_data.csv")
 
 
-clean_df, quality_report = get_base_data()
+default_clean_df, default_quality_report = get_base_data()
 
 with st.sidebar:
     st.markdown("## 📈 DemandPulse")
@@ -320,13 +328,16 @@ with st.sidebar:
         help="Enables Gemini 2.5 Flash for BI briefings & NL-to-SQL; falls back cleanly to deterministic engines.",
     )
     st.divider()
-    sel_region = st.selectbox("Region Scope", ["All"] + sorted(clean_df["region"].unique().tolist()))
-    sel_category = st.selectbox("Category Scope", ["All"] + sorted(clean_df["category"].unique().tolist()))
+    active_df = st.session_state.get("custom_sales_df", default_clean_df)
+    active_quality = st.session_state.get("custom_quality_report", default_quality_report)
+
+    sel_region = st.selectbox("Region Scope", ["All"] + sorted(active_df["region"].unique().tolist()))
+    sel_category = st.selectbox("Category Scope", ["All"] + sorted(active_df["category"].unique().tolist()))
     horizon_days = st.slider("Forecast Horizon (Days)", 14, 60, 30, 1)
     demand_shock_pct = st.slider("Scenario Demand Shock (%)", -15, 30, 0, 5)
     st.button("Recompute BI & Forecast", type="primary", use_container_width=True)
 
-scoped_df = clean_df.copy()
+scoped_df = active_df.copy()
 if sel_region != "All":
     scoped_df = scoped_df[scoped_df["region"] == sel_region]
 if sel_category != "All":
@@ -335,7 +346,7 @@ if sel_category != "All":
 t0 = time.perf_counter()
 analytics = run_executive_sql_analytics(scoped_df)
 forecast_res = run_demand_forecast(
-    clean_df,
+    active_df,
     region=sel_region,
     category=sel_category,
     horizon_days=horizon_days,
@@ -403,7 +414,7 @@ st.markdown(
         </div>
         <div class="dp-h1">DemandPulse — Sales Forecasting &amp; Executive BI Studio</div>
         <div class="dp-sub">
-            DuckDB &amp; PostgreSQL Window Analytics • Dual-Engine Forecasting (Holt-Winters vs. Gradient Boosting) • Scenario Simulator • AI SQL Copilot • Power BI &amp; Excel Exports
+            DuckDB &amp; PostgreSQL Window Analytics • Dual-Engine Forecasting (Holt-Winters vs. Gradient Boosting) • Residual Diagnostics • AI SQL Copilot • Power BI &amp; Excel Exports
         </div>
     </div>
     """,
@@ -480,10 +491,10 @@ st.write("")
 tab1, tab2, tab3, tab4, tab5 = st.tabs(
     [
         "📊 Executive Overview & Brief",
-        "🔮 Forecasting, Diagnostics & Assumptions",
+        "🔮 Forecasting, Residuals & Assumptions",
         "🧮 SQL CTE, Heatmap & Window Analytics",
         "💬 AI Sales BI Copilot",
-        "🧹 Data Hygiene & Power BI Schema",
+        "🧹 Data Hygiene, Upload & Power BI",
     ]
 )
 
@@ -518,6 +529,21 @@ with tab1:
         st.plotly_chart(style_plotly(fig_mom, "Monthly Revenue & Net Profit Trajectory", 355), use_container_width=True)
 
     with c_right:
+        sb_df = (
+            scoped_df.groupby(["region", "category", "channel"], as_index=False)["revenue"]
+            .sum()
+        )
+        fig_sb = px.sunburst(
+            sb_df,
+            path=["region", "category", "channel"],
+            values="revenue",
+            color="revenue",
+            color_continuous_scale=["#0284C7", "#10B981", "#38BDF8"],
+        )
+        st.plotly_chart(style_plotly(fig_sb, "Hierarchical Revenue Share (Region → Category → Channel)", 355), use_container_width=True)
+
+    r_l, r_r = st.columns([1.15, 1])
+    with r_l:
         roll_df = analytics["tables"]["daily_rolling_trends"].tail(180).copy()
         mean_r = roll_df["rolling_30d_revenue"].mean()
         std_r = roll_df["rolling_30d_revenue"].std() or 1.0
@@ -554,19 +580,20 @@ with tab1:
                     marker=dict(color="#34D399", size=7),
                 )
             )
-        st.plotly_chart(style_plotly(fig_roll, "Rolling 7D vs. 30D Revenue & Surge Detection", 355), use_container_width=True)
+        st.plotly_chart(style_plotly(fig_roll, "Rolling 7D vs. 30D Revenue & Surge Detection", 315), use_container_width=True)
 
-    mom_valid = mom_df.dropna(subset=["mom_growth_pct"])
-    if len(mom_valid) > 0:
-        fig_g = px.bar(
-            mom_valid,
-            x="sales_month",
-            y="mom_growth_pct",
-            color="mom_growth_pct",
-            color_continuous_scale=["#FB7185", "#38BDF8", "#34D399"],
-            labels={"sales_month": "Month", "mom_growth_pct": "MoM Growth (%)"},
-        )
-        st.plotly_chart(style_plotly(fig_g, "Month-over-Month (MoM) Revenue Growth % (SQL LAG Window)", 295), use_container_width=True)
+    with r_r:
+        mom_valid = mom_df.dropna(subset=["mom_growth_pct"])
+        if len(mom_valid) > 0:
+            fig_g = px.bar(
+                mom_valid,
+                x="sales_month",
+                y="mom_growth_pct",
+                color="mom_growth_pct",
+                color_continuous_scale=["#FB7185", "#38BDF8", "#34D399"],
+                labels={"sales_month": "Month", "mom_growth_pct": "MoM Growth (%)"},
+            )
+            st.plotly_chart(style_plotly(fig_g, "Month-over-Month (MoM) Growth % (SQL LAG Window)", 315), use_container_width=True)
 
 with tab2:
     m_hw = forecast_res["metrics"]["Holt-Winters"]
@@ -585,26 +612,40 @@ with tab2:
     fig_fc.add_trace(go.Scatter(x=sim_forecast_df["date"], y=sim_forecast_df["recommended_forecast"], name=f"Scenario Forecast ({forecast_res['champion_model']}, {demand_shock_pct:+d}%)", line=dict(color="#34D399", width=3)))
     fig_fc.add_trace(go.Scatter(x=sim_forecast_df["date"], y=sim_forecast_df["holt_winters_forecast"], name="Holt-Winters", line=dict(color="#38BDF8", width=1.5, dash="dot")))
     fig_fc.add_trace(go.Scatter(x=sim_forecast_df["date"], y=sim_forecast_df["gradient_boosting_forecast"], name="Gradient Boosting", line=dict(color="#F59E0B", width=1.5, dash="dash")))
-    st.plotly_chart(style_plotly(fig_fc, f"{horizon_days}-Day Revenue Forecast ({demand_shock_pct:+d}% Scenario) with 95% Interval", 385), use_container_width=True)
+    st.plotly_chart(style_plotly(fig_fc, f"{horizon_days}-Day Revenue Forecast ({demand_shock_pct:+d}% Scenario) with 95% Interval", 380), use_container_width=True)
 
-    b_left, b_right = st.columns([1.15, 1])
+    b_left, b_mid, b_right = st.columns([1.1, 0.9, 1.1])
+    bt_df = forecast_res["backtest_df"].copy()
+    champ_col = "holt_winters_pred" if forecast_res["champion_model"] == "Holt-Winters" else "gradient_boosting_pred"
+    bt_df["residual"] = bt_df["actual_revenue"] - bt_df[champ_col]
+
     with b_left:
-        bt_df = forecast_res["backtest_df"].copy()
         fig_bt = go.Figure()
         fig_bt.add_trace(go.Scatter(x=bt_df["date"], y=bt_df["actual_revenue"], name="Actual", line=dict(color="#F8FAFC", width=2.2)))
         fig_bt.add_trace(go.Scatter(x=bt_df["date"], y=bt_df["holt_winters_pred"], name="Holt-Winters", line=dict(color="#38BDF8", dash="dot")))
         fig_bt.add_trace(go.Scatter(x=bt_df["date"], y=bt_df["gradient_boosting_pred"], name="Gradient Boosting", line=dict(color="#34D399", dash="dash")))
-        st.plotly_chart(style_plotly(fig_bt, "30-Day Holdout Backtest Comparison", 325), use_container_width=True)
+        st.plotly_chart(style_plotly(fig_bt, "30-Day Holdout Backtest", 335), use_container_width=True)
+
+    with b_mid:
+        fig_res = px.histogram(
+            bt_df,
+            x="residual",
+            nbins=14,
+            color_discrete_sequence=["#38BDF8"],
+            labels={"residual": "Residual Error (Actual - Pred ₹)"},
+        )
+        fig_res.add_vline(x=0, line_dash="dash", line_color="#34D399")
+        st.plotly_chart(style_plotly(fig_res, "Holdout Residual Error Distribution", 335), use_container_width=True)
 
     with b_right:
         st.markdown('<div class="glass-panel">', unsafe_allow_html=True)
         st.markdown("##### Explicit Modeling Assumptions & Limitations")
         assumptions_df = pd.DataFrame(
             [
-                {"Dimension": "Seasonality Cycle", "Specification": "7-day weekly seasonality (`seasonal_periods=7`) with additive trend component in Holt-Winters."},
+                {"Dimension": "Seasonality Cycle", "Specification": "7-day weekly seasonality (`seasonal_periods=7`) with additive trend in Holt-Winters."},
                 {"Dimension": "Autoregressive Features", "Specification": "Gradient Boosting uses `lag_1`, `lag_7`, `lag_14`, `rolling_7d`, `rolling_14d`, weekend, and festive flags."},
                 {"Dimension": "Holdout Protocol", "Specification": "Strict temporal split (final 30 days held out; zero random shuffling) evaluated via MAE, RMSE, and MAPE."},
-                {"Dimension": "Key Limitation", "Specification": "Unannounced competitor price wars, supply chain stockouts, or macro shocks require manual Scenario Shock slider overrides."},
+                {"Dimension": "Operational Limitation", "Specification": "Unannounced competitor price wars or stockouts require Scenario Demand Shock slider overrides."},
             ]
         )
         st.dataframe(assumptions_df, use_container_width=True, hide_index=True)
@@ -613,6 +654,7 @@ with tab2:
             data=sim_forecast_df.to_csv(index=False).encode("utf-8"),
             file_name="demandpulse_scenario_forecast.csv",
             mime="text/csv",
+            use_container_width=True,
         )
         st.markdown("</div>", unsafe_allow_html=True)
 
@@ -647,11 +689,17 @@ with tab3:
     st.dataframe(rank_df, use_container_width=True, hide_index=True)
 
     with st.expander("Inspect ANSI / DuckDB / PostgreSQL Analytical Queries (CTEs & Window Functions)"):
-        q_choice = st.selectbox("Select Analytical Query", list(analytics["queries"].keys()))
-        st.code(analytics["queries"][q_choice], language="sql")
+        d_col1, d_col2 = st.columns([1, 2])
+        with d_col1:
+            sql_dialect = st.radio("Target SQL Engine Dialect", ["DuckDB", "PostgreSQL"], horizontal=True)
+        with d_col2:
+            q_choice = st.selectbox("Select Analytical Query", list(analytics["queries"].keys()))
+        st.code(adapt_sql_dialect(analytics["queries"][q_choice], sql_dialect), language="sql")
 
 with tab4:
     st.markdown("##### Natural-Language Read-Only SQL Sales BI Copilot (DuckDB / PostgreSQL)")
+    copilot_dialect = st.radio("Display SQL Dialect", ["DuckDB", "PostgreSQL"], horizontal=True, key="copilot_dialect_radio")
+
     b1, b2, b3 = st.columns(3)
     if b1.button("Top Margin Segments", use_container_width=True):
         st.session_state["dp_q"] = "Which region and category combinations have the highest profit and net margin?"
@@ -669,7 +717,7 @@ with tab4:
         ans = answer_sales_question(sales_q, scoped_df, api_key=gemini_key)
         ms = round((time.perf_counter() - t_q) * 1000, 1)
         st.success(f"**Engine:** `{ans['mode']}` | **Latency:** `{ms} ms` — {ans['explanation']}")
-        st.code(ans["sql"], language="sql")
+        st.code(adapt_sql_dialect(ans["sql"], copilot_dialect), language="sql")
 
         res_df = ans["result_df"]
         st.dataframe(res_df, use_container_width=True, hide_index=True)
@@ -712,15 +760,15 @@ with tab5:
         st.markdown('<div class="glass-panel">', unsafe_allow_html=True)
         st.markdown("##### Automated Data Profiling & Hygiene Summary")
         q_items = pd.DataFrame(
-            [{"Audit Metric": k.replace("_", " ").title(), "Value": str(v)} for k, v in quality_report.items()]
+            [{"Audit Metric": k.replace("_", " ").title(), "Value": str(v)} for k, v in active_quality.items()]
         )
         st.dataframe(q_items, use_container_width=True, hide_index=True)
         st.markdown("</div>", unsafe_allow_html=True)
 
     with c_q2:
         st.markdown('<div class="glass-panel">', unsafe_allow_html=True)
-        st.markdown("##### Power BI Star-Schema & DAX Semantic Model")
-        st.write("Export normalized dimensional tables (`fact_sales.csv`, `dim_region.csv`, `dim_segment.csv`, `dim_calendar.csv`, `forecast_schedule.csv`) plus ready-to-use `DAX_Measures.txt` for Power BI Desktop.")
+        st.markdown("##### Power BI Star-Schema & Custom Dataset Ingestion")
+        st.write("Export normalized Power BI dimensional tables + `DAX_Measures.txt`, or upload a custom retail sales CSV.")
         st.download_button(
             "⬇️ Download Power BI Star-Schema Bundle (.zip)",
             data=pbi_zip_bytes,
@@ -728,6 +776,35 @@ with tab5:
             mime="application/zip",
             use_container_width=True,
         )
+
+        sample_tpl = default_clean_df[["order_id", "date", "region", "category", "channel", "units_sold", "unit_price", "discount_pct", "promo_flag", "revenue", "cost", "profit"]].head(25)
+        st.download_button(
+            "⬇️ Download Sample Sales CSV Template",
+            data=sample_tpl.to_csv(index=False).encode("utf-8"),
+            file_name="demandpulse_sample_sales.csv",
+            mime="text/csv",
+            use_container_width=True,
+        )
+
+        up_sales = st.file_uploader("Upload Custom Retail Sales CSV", type=["csv"])
+        if up_sales is not None:
+            tmp_path = "data/uploaded_sales_temp.csv"
+            with open(tmp_path, "wb") as f:
+                f.write(up_sales.getvalue())
+            try:
+                u_df, u_rep = load_and_clean_sales(tmp_path)
+                st.session_state["custom_sales_df"] = u_df
+                st.session_state["custom_quality_report"] = u_rep
+                st.success(f"Loaded {len(u_df):,} cleaned sales rows! Recomputing BI & forecasts...")
+                st.rerun()
+            except Exception as exc:
+                st.error(f"Could not parse uploaded CSV: {exc}")
+
+        if "custom_sales_df" in st.session_state:
+            if st.button("Reset to Default Dataset", use_container_width=True):
+                del st.session_state["custom_sales_df"]
+                del st.session_state["custom_quality_report"]
+                st.rerun()
         st.markdown("</div>", unsafe_allow_html=True)
 
     st.markdown("##### Cleaned Sales Ledger Preview (Latest 100 Rows)")
