@@ -1,0 +1,9 @@
+﻿pandas
+numpy
+duckdb
+statsmodels
+scikit-learn
+plotly
+streamlit
+openpyxl
+google-genai
