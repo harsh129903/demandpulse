@@ -777,7 +777,7 @@ with tab5:
             use_container_width=True,
         )
 
-        sample_tpl = default_clean_df[["order_id", "date", "region", "category", "channel", "units_sold", "unit_price", "discount_pct", "promo_flag", "revenue", "cost", "profit"]].head(25)
+        sample_tpl = default_clean_df.head(25)
         st.download_button(
             "⬇️ Download Sample Sales CSV Template",
             data=sample_tpl.to_csv(index=False).encode("utf-8"),
@@ -809,3 +809,4 @@ with tab5:
 
     st.markdown("##### Cleaned Sales Ledger Preview (Latest 100 Rows)")
     st.dataframe(scoped_df.tail(100), use_container_width=True, hide_index=True)
+
