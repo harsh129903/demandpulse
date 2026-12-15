@@ -1,5 +1,9 @@
 ﻿# DemandPulse — Sales Forecasting & Executive BI Studio
 
+[![Live App](https://img.shields.io/badge/Live_Demo-DemandPulse-10B981?style=for-the-badge&logo=streamlit)](https://demandpulse-harsh.streamlit.app/)
+
+**Live Interactive App:** https://demandpulse-harsh.streamlit.app/
+
 DemandPulse is an end-to-end retail sales analytics, multi-model demand forecasting, and business intelligence application built with Python, Pandas, DuckDB/PostgreSQL-compatible SQL, Statsmodels, Scikit-learn, FastAPI, Plotly, OpenPyXL, and Streamlit.
 
 ## Key Capabilities
@@ -27,3 +31,4 @@ DemandPulse is an end-to-end retail sales analytics, multi-model demand forecast
 - `src/sales_copilot.py`: Natural-language BI query assistant and read-only SQL guardrail
 - `src/bi_reporter.py`: KPI calculation, executive brief generator, Excel workbook, and Power BI star-schema export
 - `tests/test_demandpulse.py`: Automated `pytest` test suite
+
